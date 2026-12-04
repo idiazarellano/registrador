@@ -567,7 +567,7 @@ function startCategory(catId){
     if(r.cat===catId){stopRunning();return;}
     // menos de medio paso en marcha: fue un error de categoría, no una actividad
     if(Date.now()-r.start<STEP()*MIN/2||now<=r.start){ r.cat=catId; r.sub=defSub(catId); save(); toast('Categoría corregida'); render(); return; }
-    r.end=now;
+    snapEntries(); r.end=now; recorded(r,r.start,now); const m=resolveOverlaps(r); if(m) setTimeout(()=>toastUndo(m),0);
   } else {
     // detenido hace menos de un paso: se empalma con el fin del anterior
     const last=[...data.entries].filter(e=>e.end!=null).sort((a,b)=>b.end-a.end)[0];
@@ -601,7 +601,7 @@ function stopRunningAt(ms){
 /* Una actividad que al redondear no llega a durar ni un paso (menos de medio paso
    de reloj) no deja rastro: se descarta en lugar de guardarse con duración cero. */
 function discardRunning(r){ data.entries=data.entries.filter(e=>e!==r); state.pendEnd=null; save(); render(); toast('Registro descartado: duraba menos de '+STEP()+' min'); }
-function stopRunning(){const r=running(); if(!r) return; state.pendEnd=null; r.end=roundTo(Date.now()); if(r.end<=r.start){discardRunning(r);return;} recorded(r,r.start,r.end); save(); render();}
+function stopRunning(){const r=running(); if(!r) return; state.pendEnd=null; snapEntries(); r.end=roundTo(Date.now()); if(r.end<=r.start){discardRunning(r);return;} recorded(r,r.start,r.end); const m=resolveOverlaps(r); save(); render(); if(m) toastUndo(m);}
 /* Recorta los registros vecinos para que no se solapen con `e`.
    Si un vecino queda sin duración, se elimina. Devuelve un texto para avisar. */
 /* Lo que se grabó de cada registro (os/oe). Los ajustes automáticos pueden recortar un registro,
@@ -1699,9 +1699,9 @@ function setRunningStart(ns){
   const r=running(); if(!r) return false;
   if(ns>roundTo(Date.now())){toast('El inicio no puede ser futuro');return false;}
   const p=prevEntry(r), glued=p&&p.end!=null&&p.end===r.start;
-  snapEntries(); r.start=ns; recorded(r,ns,null);
+  r.start=ns; recorded(r,ns,null);
   if(glued&&ns>p.start&&ns<=roundTo(Date.now())){ remember(p); p.end=ns<p.end?ns:Math.min(ns,p.oe); }
-  const m=resolveOverlaps(r); if(m) toastUndo(m);
+  // Los solapes no se resuelven aquí: solo al finalizar, con el intervalo definitivo.
   save(); return true;
 }
 function adjButtons(attr,plus){
@@ -1771,8 +1771,7 @@ function renderSheet(){
         <div class="field"><div class="label">Subcategorías (opcional)</div>
           ${(c.subs||[]).map(x=>{const n=subCount(c,x.id);return `<div class="row" style="gap:6px;margin-bottom:6px;${x.archived?'opacity:.55':''}">${x.archived?'<span class="subdef" title="Archivada">🗄</span>':`<button class="subdef ${x.id===c.defSub?'on':''}" data-subdef="${x.id}" aria-label="Por defecto" title="Por defecto">${x.id===c.defSub?'★':'☆'}</button>`}<input class="text" data-subname="${x.id}" value="${esc(x.name)}" placeholder="Por ejemplo: Lectura" maxlength="30" autocomplete="off" style="flex:1;min-width:0"><span class="num" style="font-size:12px;color:var(--ink-3)" title="Registros">${n}</span>${n?`<button class="btn sm ghost" data-subarch="${x.id}">${x.archived?'Restaurar':'Archivar'}</button>${c.subs.length>1?`<button class="btn sm ghost" data-submerge="${x.id}" title="Pasar sus registros a otra">Fusionar</button>`:''}`:`<button class="btn sm ghost" data-subdel="${x.id}" aria-label="Eliminar">×</button>`}</div>
             ${c.mergeFrom===x.id?`<div class="field" style="margin:0 0 8px 42px"><div class="label">Pasar sus ${n} registros a…</div><div class="catpick">${c.subs.filter(y=>y.id!==x.id).map(y=>`<button data-subinto="${y.id}">${esc(y.name||'(sin nombre)')}</button>`).join('')}<button data-submerge="">Cancelar</button></div></div>`:''}`;}).join('')}
-          <button class="btn sm ghost" data-act="sub-add">+ Añadir subcategoría</button>
-          <p class="desc" style="margin:6px 0 0;font-size:12px;color:var(--ink-3)">Al tocar la categoría en Hoy se empieza con la marcada con ★. Mientras está en marcha, se cambia tocando la pastilla junto al nombre. Las que tienen registros no se borran: se archivan (dejan de ofrecerse pero sus registros la conservan) o se fusionan con otra.</p></div>`:''}
+          <button class="btn sm ghost" data-act="sub-add">+ Añadir subcategoría</button></div>`:''}
       <div class="field"><div class="row spread"><div class="label">Icono (opcional)</div><input class="text" id="catIcon" value="${esc(c.icon||'')}" placeholder="emoji" maxlength="4" style="width:80px;text-align:center" autocomplete="off"></div>
         <div class="iconscroll"><div class="iconpick"><button data-icon="" class="${!c.icon?'on':''}" aria-label="Sin icono">∅</button></div>
         ${ICON_GROUPS.map(([n,list])=>`<div class="label" style="margin:8px 0 4px">${n}</div><div class="iconpick">${list.map(i=>`<button data-icon="${i}" class="${i===c.icon?'on':''}">${i}</button>`).join('')}</div>`).join('')}</div></div>

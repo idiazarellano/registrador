@@ -384,4 +384,26 @@ chk('descripción solo tras ⓘ', ratingsHTML(ds).includes('data-rateinfo="rz"')
 chk('notas antiguas en texto pasan a lista', Array.isArray(migrate({dayNotes:{'2026-01-01':'hola'}}).dayNotes['2026-01-01']));
 state.rateInfo='rz'; chk('recuadro de qué mide abierto', ratingsHTML(ds).includes('rateinfo-box')); state.rateInfo=null; chk('cerrado por defecto', !ratingsHTML(ds).includes('rateinfo-box'));
 chk('migrate añade dayNotes', typeof migrate({}).dayNotes==='object');
+// Mover el inicio de lo que corre por encima de otro registro no lo pisa: solo cuenta el intervalo al finalizar.
+(function(){
+  const d0=dayStart(Date.now()), H=3600000, a=d0+12*H, b=d0+13*H;
+  data.entries=[{id:'p',cat:'c1',start:a,end:b},{id:'r',cat:'c2',start:roundTo(Date.now()),end:null}];
+  setRunningStart(d0+9*H); setRunningStart(d0+9*H);
+  chk('mover el inicio no pisa el registro de 12 a 13', data.entries.find(e=>e.id==='p').end===b);
+  stopRunningAt(d0+10*H);
+  chk('finalizar a las 10 deja intacto el de 12 a 13', (()=>{const p=data.entries.find(e=>e.id==='p');return p&&p.start===a&&p.end===b;})());
+  data.entries=[{id:'p',cat:'c1',start:a,end:b},{id:'r',cat:'c2',start:d0+9*H,end:null}];
+  stopRunningAt(d0+12*H+30*60000);
+  chk('si al finalizar sí solapa, se recorta', data.entries.find(e=>e.id==='p').start===d0+12*H+30*60000);
+  data.entries=[];
+})();
+// Subcategorías
+(function(){
+  const c=data.categories[0]; c.subs=[{id:'s1',name:'Lectura'},{id:'s2',name:'Clases',archived:true}]; c.defSub='s1';
+  chk('defSub da la ★', defSub(c.id)==='s1');
+  c.defSub='s2'; chk('una archivada no es la por defecto', defSub(c.id)==='s1');
+  chk('activeSubs oculta las archivadas', activeSubs(c.id).length===1);
+  chk('migrate conserva subcategorías', migrate({categories:[{id:'x',name:'X',subs:[{id:'a',name:'A'}]}]}).categories[0].defSub==='a');
+  delete c.subs; delete c.defSub;
+})();
 })();
