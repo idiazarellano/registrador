@@ -3,7 +3,7 @@
    la copia guardada. Así las actualizaciones llegan al instante cuando hay red
    y la app sigue abriéndose sin ella. Nunca toca los datos del usuario, que
    viven en localStorage. */
-const CACHE = 'registrador-v2';
+const CACHE = 'registrador-v3';
 const CORE = ['./', './index.html', './manifest.webmanifest', './icon-192.png?v=2', './icon-512.png?v=2'];
 
 self.addEventListener('install', e => {
@@ -17,8 +17,8 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin === location.origin) {
-    // propio: red primero, caché de respaldo
-    e.respondWith(fetch(req).then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); return res; })
+    // propio: red primero (saltándose la caché HTTP de 10 min de GitHub Pages), caché de respaldo
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then(res => { const copy = res.clone(); caches.open(CACHE).then(c => c.put(req, copy)); return res; })
       .catch(() => caches.match(req).then(r => r || caches.match('./index.html'))));
   } else {
     // fuentes y otros recursos externos: caché primero
