@@ -174,6 +174,9 @@ main{flex:1;padding:14px 16px calc(80px + env(safe-area-inset-bottom));display:f
 .now-panel{display:flex;flex-direction:column;gap:12px}
 .now-head{display:flex;align-items:center;gap:12px}
 .dot{display:inline-block;width:14px;height:14px;border-radius:50%;flex:none}
+.subpill{flex:none;padding:5px 10px;border-radius:999px;background:var(--surface-2);font-weight:700;font-size:13px;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.subpill.on{outline:2px solid var(--ink)}
+.subrow{margin-top:10px}
 .now-cat{font-size:19px;font-weight:800;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .now-elapsed{font-size:30px;font-weight:600;letter-spacing:-.02em;line-height:1}
 .now-elapsed.frozen{color:var(--ink-3)}
@@ -256,6 +259,8 @@ main{flex:1;padding:14px 16px calc(80px + env(safe-area-inset-bottom));display:f
 .se .linkbtn{font-size:11px;line-height:1.3;text-align:center}
 .se .runline{font-size:12px;color:var(--ink-2);text-align:center;padding:9px 0}
 .se-arrow{align-self:center;padding-top:24px;color:var(--ink-3);font-size:15px}
+.subdef{font-size:20px;width:36px;color:var(--ink-3)}
+.subdef.on{color:var(--ink)}
 .catpick{display:flex;flex-wrap:wrap;gap:6px}
 .catpick button{display:inline-flex;align-items:center;gap:7px;padding:8px 12px;border-radius:999px;background:var(--surface-2);font-weight:700;font-size:13px;border:2px solid transparent}
 .catpick button.on{border-color:var(--ink)}
@@ -443,7 +448,8 @@ function migrate(d){
     b.a=Object.assign({label:'A'},b.a||{}); b.b=Object.assign({label:'B'},b.b||{}); }
   d.settings=Object.assign({backupMode:'auto',theme:'system',granularity:5},d.settings||{});
   for(const c of d.categories){ if(c.icon==null) c.icon=''; if(c.archived==null) c.archived=false;
-    if(c.group===undefined||(c.group!=null&&!d.groups.some(g=>g.id===c.group))) c.group=null; }
+    if(c.group===undefined||(c.group!=null&&!d.groups.some(g=>g.id===c.group))) c.group=null;
+    c.subs=Array.isArray(c.subs)?c.subs.filter(x=>x&&x.id&&x.name):[]; if(!c.subs.some(x=>x.id===c.defSub)) c.defSub=c.subs[0]?c.subs[0].id:null; }
   d.meta=Object.assign({created:Date.now(),updated:0,lastBackup:0,lastBackupUpdated:0},d.meta||{});
   if(d.schema<2){ // v2: autoBackup (sí/no) pasa a backupMode (auto/ask/off)
     if('autoBackup' in d.settings){ d.settings.backupMode=d.settings.autoBackup===false?'off':'auto'; delete d.settings.autoBackup; }
@@ -515,6 +521,9 @@ if(navigator.storage&&navigator.storage.persist) navigator.storage.persist().cat
 
 /* ============ Modelo ============ */
 const catById=id=>data.categories.find(c=>c.id===id)||{id,name:'(sin categoría)',color:'#9a9a9a',icon:''};
+/* Subcategorías: cada categoría puede tener una lista (c.subs) y una por defecto (c.defSub); el registro guarda e.sub. */
+const defSub=catId=>{const c=catById(catId);return c.subs&&c.subs.length?(c.subs.some(x=>x.id===c.defSub)?c.defSub:c.subs[0].id):null;};
+const subName=e=>{const c=catById(e.cat),x=e.sub&&(c.subs||[]).find(y=>y.id===e.sub);return x?x.name:'';};
 const activeCats=()=>data.categories.filter(c=>!c.archived);
 /* Supercategorías: agrupan categorías para analizar con menos detalle. Los registros siguen
    apuntando a su categoría; la supercategoría se deduce en cada cálculo, así cambiar una
@@ -549,14 +558,14 @@ function startCategory(catId){
   const r=running(); let now=roundTo(Date.now());
   if(!r&&state.startFrom&&state.startFrom<=now){
     const from=state.startFrom; state.startFrom=null;
-    data.entries.push({id:uid(),cat:catId,start:from,end:null}); sortEntries(); save(); render();
+    data.entries.push({id:uid(),cat:catId,sub:defSub(catId),start:from,end:null}); sortEntries(); save(); render();
     toast('Empezado desde las '+fmtTime(from)); return;
   }
   state.startFrom=null; state.pendEnd=null;
   if(r){
     if(r.cat===catId){stopRunning();return;}
     // menos de medio paso en marcha: fue un error de categoría, no una actividad
-    if(Date.now()-r.start<STEP()*MIN/2||now<=r.start){ r.cat=catId; save(); toast('Categoría corregida'); render(); return; }
+    if(Date.now()-r.start<STEP()*MIN/2||now<=r.start){ r.cat=catId; r.sub=defSub(catId); save(); toast('Categoría corregida'); render(); return; }
     r.end=now;
   } else {
     // detenido hace menos de un paso: se empalma con el fin del anterior
@@ -568,7 +577,7 @@ function startCategory(catId){
       if(since<STEP()*MIN){ now=last.end; toast('Empalmado con el anterior ('+fmtTime(last.end)+')'); }
     }
   }
-  data.entries.push({id:uid(),cat:catId,start:now,end:null});
+  data.entries.push({id:uid(),cat:catId,sub:defSub(catId),start:now,end:null});
   sortEntries(); save(); render();
 }
 /* Hora de fin en edición: mientras se ajusta queda congelada, sin cerrar la actividad. */
@@ -776,7 +785,7 @@ function entriesListHTML(ds,withGaps){
     const c=catById(e.cat);
     html+=`<button class="entry" data-edit="${e.id}"><span class="stripe" style="background:${c.color}"></span>
       <span class="times num">${fmtTime(e.start)}–${e.end==null?'…':fmtTime(e.end)}</span>
-      <span class="cat">${c.icon?c.icon+' ':''}${esc(c.name)}</span><span class="dur num">${fmtDur(endOf(e)-e.start)}</span></button>`;
+      <span class="cat">${c.icon?c.icon+' ':''}${esc(c.name)}${subName(e)?`<span style="font-weight:500;color:var(--ink-2)"> · ${esc(subName(e))}</span>`:''}</span><span class="dur num">${fmtDur(endOf(e)-e.start)}</span></button>`;
     const older=list[i+1];
     if(withGaps&&older&&e.start-endOf(older)>=5*MIN){
       html+=`<button class="entry gap" data-gap-start="${endOf(older)}" data-gap-end="${e.start}"><span></span><span class="times num">${fmtTime(endOf(older))}–${fmtTime(e.start)}</span><span class="cat">sin registrar · toca para rellenar</span><span class="dur num">${fmtDur(e.start-endOf(older))}</span></button>`;
@@ -1056,7 +1065,8 @@ function viewHoy(){
   let total=0; tot.forEach(v=>total+=v);
   const banner=backupPending()?`<div class="banner"><span class="grow">Registros sin copia de seguridad.</span><button class="btn sm primary" data-act="backup">Guardar copia</button></div>`:'';
   const nowPanel=r?`<div class="card now-panel">
-      <div class="now-head">${iconOrDot(catById(r.cat),true)}<span class="now-cat">${esc(catById(r.cat).name)}</span><span class="now-elapsed num ${state.pendEnd!=null?'frozen':''}" id="elapsed">${fmtClock(elapsedOf(r))}</span></div>
+      <div class="now-head">${iconOrDot(catById(r.cat),true)}<span class="now-cat">${esc(catById(r.cat).name)}</span>${(catById(r.cat).subs||[]).length?`<button class="subpill ${state.subOpen?'on':''}" data-act="sub-toggle" aria-expanded="${!!state.subOpen}">${esc(subName(r)||'Elegir')} ▾</button>`:''}<span class="now-elapsed num ${state.pendEnd!=null?'frozen':''}" id="elapsed">${fmtClock(elapsedOf(r))}</span></div>
+      ${state.subOpen&&(catById(r.cat).subs||[]).length?`<div class="catpick subrow">${catById(r.cat).subs.map(x=>`<button data-rsub="${x.id}" class="${x.id===r.sub?'on':''}">${esc(x.name)}</button>`).join('')}</div>`:''}
       <div class="se-grid">
         <div class="se">
           <div class="label">Empezó a las</div>
@@ -1565,12 +1575,15 @@ function kindListHTML(kind,title,desc,addLabel){
       ${arch.length?`<div class="label" style="margin:14px 0 6px">Archivadas</div><div class="list">${arch.map(x=>row(x,`<button class="linkbtn" data-unarchive="${x.id}" data-kind="${kind}">Restaurar</button>`)).join('')}</div>`:''}</section>`;
 }
 function kindById(kind,id){return kind==='group'?groupById(id):kind==='mark'?markById(id):kind==='balance'?balById(id):kind==='rating'?ratingById(id):catById(id);}
+/* Copia al estado lo escrito en la ficha (nombre, icono, subcategorías) antes de redibujarla. */
+function syncSubs(){const ce=state.catEdit;if(!ce)return;const n=$('#catName'),i=$('#catIcon');if(n)ce.name=n.value;if(i)ce.icon=i.value;
+  document.querySelectorAll('[data-subname]').forEach(el=>{const x=(ce.subs||[]).find(y=>y.id===el.dataset.subname);if(x)x.name=el.value;});}
 function openKindEdit(kind,id){
   const o=kindById(kind,id);
   state.catEdit={kind,id:o.id,name:o.name,color:o.color,icon:o.icon||'',desc:o.desc||''};
   if(kind==='balance'){state.catEdit.a=o.a.label;state.catEdit.b=o.b.label;}
   if(kind==='group') state.catEdit.cats=data.categories.filter(c=>c.group===o.id).map(c=>c.id);
-  if(!kind) state.catEdit.group=o.group||null;
+  if(!kind){ state.catEdit.group=o.group||null; state.catEdit.subs=(o.subs||[]).map(x=>({...x})); state.catEdit.defSub=o.defSub||null; }
   state.sheet='cat'; renderSheet();
 }
 function viewAjustes(){
@@ -1626,7 +1639,7 @@ function render(){
 
 /* ============ Hoja de edición ============ */
 function openEditor(entry){
-  state.editing={id:entry.id,cat:entry.cat,start:entry.start,end:entry.end,isNew:!entry.id};
+  state.editing={id:entry.id,cat:entry.cat,sub:entry.id?(entry.sub||null):defSub(entry.cat),start:entry.start,end:entry.end,isNew:!entry.id};
   state.sheet='edit'; renderSheet();
 }
 /* Insertar en la unión `t` de dos registros seguidos: el nuevo empieza con duración 0 y
@@ -1662,8 +1675,8 @@ function saveEditing(){
   if(ed.end!=null&&ed.end<ed.start) return false;
   if(ed.start>roundTo(Date.now())){toast('El inicio no puede ser futuro');return false;}
   let target; snapEntries(); const others=()=>JSON.stringify(data.entries.filter(x=>x.id!==ed.id&&x!==target).map(x=>[x.id,x.start,x.end])), before=others();
-  if(ed.isNew){ if(ed.end==null) ed.end=roundTo(Date.now()); if(ed.end-ed.start<MIN){toast('Duración mínima: 1 minuto');return false;} target={id:uid(),cat:ed.cat,start:ed.start,end:ed.end}; data.entries.push(target); }
-  else { target=data.entries.find(x=>x.id===ed.id); if(target){target.cat=ed.cat;target.start=ed.start;target.end=ed.end;} }
+  if(ed.isNew){ if(ed.end==null) ed.end=roundTo(Date.now()); if(ed.end-ed.start<MIN){toast('Duración mínima: 1 minuto');return false;} target={id:uid(),cat:ed.cat,sub:ed.sub||null,start:ed.start,end:ed.end}; data.entries.push(target); }
+  else { target=data.entries.find(x=>x.id===ed.id); if(target){target.cat=ed.cat;target.sub=ed.sub||null;target.start=ed.start;target.end=ed.end;} }
   if(target){ recorded(target,target.start,target.end); jointFill(ed,target,true); resolveOverlaps(target); }
   const touched=before!==others();
   sortEntries(); save(); closeSheet(); render(); touched?toastUndo('Guardado; otros registros ajustados.'):toast('Guardado'); return true;
@@ -1721,6 +1734,7 @@ function renderSheet(){
       <div class="handle"></div>
       <div class="sheet-head"><h2>${ed.isNew?'Nuevo registro':'Editar registro'}</h2><span class="sub num" style="color:var(--ink-2);font-size:13px">${fmtDayLong(dayStart(ed.start))}${ed.end!=null&&dayKey(ed.end)!==dayKey(ed.start)?' → '+fmtDayLong(dayStart(ed.end)):''}</span></div>
       <div class="field"><div class="label">Categoría</div><div class="catpick">${data.categories.filter(c=>!c.archived||c.id===ed.cat).map(c=>`<button data-pick="${c.id}" class="${c.id===ed.cat?'on':''}"><i class="dot" style="background:${c.color}"></i>${esc(c.name)}</button>`).join('')}</div></div>
+      ${(catById(ed.cat).subs||[]).length?`<div class="field"><div class="label">Subcategoría</div><div class="catpick">${catById(ed.cat).subs.map(x=>`<button data-esub="${x.id}" class="${x.id===ed.sub?'on':''}">${esc(x.name)}</button>`).join('')}</div></div>`:''}
       ${real&&p&&p.cat===ed.cat&&ed.start-endOf(p)<=STEP()*MIN?`<div class="row"><button class="btn sm ghost" data-act="edit-merge-prev">Unir con la anterior (${fmtTime(p.start)}–${fmtTime(endOf(p))})</button></div>`:''}
       <div class="startend">
         ${timeCol('start',ed.start,'Inicio',p&&Math.abs(ed.start-endOf(p))>MIN?`<button class="linkbtn" data-snap="start" data-ms="${endOf(p)}">= fin de la anterior<br>(${fmtTime(endOf(p))})</button>`:'')}
@@ -1750,7 +1764,11 @@ function renderSheet(){
       ${isGroup?`<div class="field"><div class="label">Categorías</div><div class="catpick">${data.categories.filter(x=>!x.archived||c.cats.includes(x.id)).map(x=>{const other=x.group&&x.group!==c.id&&data.groups.some(g=>g.id===x.group)?groupById(x.group).name:'';
           return `<button data-gcat="${x.id}" class="${c.cats.includes(x.id)?'on':''}"><i class="dot" style="background:${x.color}"></i>${esc(x.name)}${other?`<span style="font-weight:500;color:var(--ink-3)"> · en ${esc(other)}</span>`:''}</button>`;}).join('')}</div>
         <p class="desc" style="margin:0;font-size:12px;color:var(--ink-3)">Una categoría solo puede estar en una supercategoría: si ya estaba en otra, se cambia a esta.</p></div>`:''}
-      ${isCat?`<div class="field"><div class="label">Supercategoría</div><div class="catpick"><button data-cgroup="" class="${c.group?'':'on'}">Ninguna</button>${data.groups.map(g=>`<button data-cgroup="${g.id}" class="${g.id===c.group?'on':''}"><i class="dot" style="background:${g.color}"></i>${esc(g.name)}</button>`).join('')}<button data-act="new-group-from-cat" style="background:transparent;border:2px dashed var(--line);color:var(--ink-2)">+ Nueva</button></div></div>`:''}
+      ${isCat?`<div class="field"><div class="label">Supercategoría</div><div class="catpick"><button data-cgroup="" class="${c.group?'':'on'}">Ninguna</button>${data.groups.map(g=>`<button data-cgroup="${g.id}" class="${g.id===c.group?'on':''}"><i class="dot" style="background:${g.color}"></i>${esc(g.name)}</button>`).join('')}<button data-act="new-group-from-cat" style="background:transparent;border:2px dashed var(--line);color:var(--ink-2)">+ Nueva</button></div></div>
+        <div class="field"><div class="label">Subcategorías (opcional)</div>
+          ${(c.subs||[]).map(x=>`<div class="row" style="gap:6px;margin-bottom:6px"><button class="subdef ${x.id===c.defSub?'on':''}" data-subdef="${x.id}" aria-label="Por defecto" title="Por defecto">${x.id===c.defSub?'★':'☆'}</button><input class="text" data-subname="${x.id}" value="${esc(x.name)}" placeholder="Por ejemplo: Lectura" maxlength="30" autocomplete="off" style="flex:1"><button class="btn sm ghost" data-subdel="${x.id}" aria-label="Quitar">×</button></div>`).join('')}
+          <button class="btn sm ghost" data-act="sub-add">+ Añadir subcategoría</button>
+          <p class="desc" style="margin:6px 0 0;font-size:12px;color:var(--ink-3)">Al tocar la categoría en Hoy se empieza con la marcada con ★. Mientras está en marcha, se cambia tocando la pastilla junto al nombre.</p></div>`:''}
       <div class="field"><div class="row spread"><div class="label">Icono (opcional)</div><input class="text" id="catIcon" value="${esc(c.icon||'')}" placeholder="emoji" maxlength="4" style="width:80px;text-align:center" autocomplete="off"></div>
         <div class="iconscroll"><div class="iconpick"><button data-icon="" class="${!c.icon?'on':''}" aria-label="Sin icono">∅</button></div>
         ${ICON_GROUPS.map(([n,list])=>`<div class="label" style="margin:8px 0 4px">${n}</div><div class="iconpick">${list.map(i=>`<button data-icon="${i}" class="${i===c.icon?'on':''}">${i}</button>`).join('')}</div>`).join('')}</div></div>
@@ -1867,7 +1885,11 @@ document.addEventListener('click',ev=>{
   if(d.invalid){toggleInvalid(+d.invalid);render();toast(isInvalid(+d.invalid)?'Día marcado como no válido: no cuenta en Datos':'El día vuelve a contar');return;}
   if(d.rest){toggleRest(+d.rest);render();toast(isRest(+d.rest)?'Marcado como día de descanso':'Ya no es día de descanso');return;}
   // sheet: editor
-  if(d.pick){state.editing.cat=d.pick;renderSheet();return;}
+  if(d.pick){if(state.editing.cat!==d.pick){state.editing.cat=d.pick;state.editing.sub=defSub(d.pick);}renderSheet();return;}
+  if(d.esub){state.editing.sub=d.esub;renderSheet();return;}
+  if(d.rsub){const r=running();if(r){r.sub=d.rsub;state.subOpen=false;save();render();}return;}
+  if(d.subdef){syncSubs();state.catEdit.defSub=d.subdef;renderSheet();return;}
+  if(d.subdel){syncSubs();const ce=state.catEdit;ce.subs=ce.subs.filter(x=>x.id!==d.subdel);if(ce.defSub===d.subdel)ce.defSub=ce.subs[0]?ce.subs[0].id:null;renderSheet();return;}
   if(d.deltarget){state.catDel.target=d.deltarget;renderSheet();return;}
   if(d.tadj){const f=t.closest('[data-field]').dataset.field;state.editing[f]+=(+d.tadj)*MIN;renderSheet();return;}
   if(d.snap){state.editing[d.snap]=+d.ms;renderSheet();return;}
@@ -1881,9 +1903,12 @@ document.addEventListener('click',ev=>{
       data.entries=data.entries.filter(e=>e!==r); state.pendEnd=null; save(); render(); toast('Registro descartado'); break;}
     case 'startfrom': state.startFrom=+d.ms; render(); break;
     case 'resume-continue': {const rs=state.resume,last=data.entries.find(e=>e.id===rs.id); if(last){last.end=null;} closeSheet(); save(); render(); break;}
-    case 'resume-gap': {const rs=state.resume; data.entries.push({id:uid(),cat:rs.cat,start:rs.now,end:null}); sortEntries(); closeSheet(); save(); render(); break;}
+    case 'resume-gap': {const rs=state.resume; data.entries.push({id:uid(),cat:rs.cat,sub:defSub(rs.cat),start:rs.now,end:null}); sortEntries(); closeSheet(); save(); render(); break;}
     case 'startfrom-cancel': state.startFrom=null; render(); break;
     case 'edit-cats': {state.prevView=state.view; state.view='ajustes'; render(); const sec=d.sec&&$('#aj-'+d.sec); if(sec) sec.scrollIntoView({block:'start'}); else window.scrollTo(0,0); break;}
+    case 'sub-toggle': state.subOpen=!state.subOpen; render(); break;
+    case 'sub-add': {syncSubs(); const ce=state.catEdit, id=uid(); ce.subs.push({id,name:''}); if(!ce.defSub) ce.defSub=id; renderSheet();
+      setTimeout(()=>{const i=document.querySelector(`[data-subname="${id}"]`);if(i)i.focus();},30); break;}
     case 'new-balance': state.catEdit={kind:'balance',id:null,name:'',color:PALETTE.find(h=>!data.balances.some(b=>b.color===h))||PALETTE[0],icon:'',a:'',b:''};state.sheet='cat';renderSheet(); break;
     case 'balance-delete': {
       const id=state.catEdit.id;
@@ -1999,8 +2024,10 @@ document.addEventListener('click',ev=>{
         if(ce.id){const m=markById(ce.id);m.name=name;m.color=ce.color;m.icon=icon;}
         else data.marks.push({id:uid(),name,color:ce.color,icon,archived:false});
       }
-      else if(ce.id){const c=catById(ce.id);c.name=name;c.color=ce.color;c.icon=icon;c.group=ce.group||null;}
-      else data.categories.push({id:uid(),name,color:ce.color,icon,group:ce.group||null});
+      else { syncSubs(); const subs=ce.subs.map(x=>({id:x.id,name:x.name.trim()})).filter(x=>x.name), def=subs.some(x=>x.id===ce.defSub)?ce.defSub:(subs[0]?subs[0].id:null);
+        if(ce.id){const c=catById(ce.id);c.name=name;c.color=ce.color;c.icon=icon;c.group=ce.group||null;c.subs=subs;c.defSub=def;
+          for(const e of data.entries) if(e.cat===c.id&&e.sub&&!subs.some(x=>x.id===e.sub)) e.sub=null;}
+        else data.categories.push({id:uid(),name,color:ce.color,icon,group:ce.group||null,subs,defSub:def}); }
       save(); closeSheet(); render(); break; }
     case 'cat-archive': {
       if(state.catEdit.kind){const x=kindById(state.catEdit.kind,state.catEdit.id); x.archived=!x.archived; save(); closeSheet(); render();
