@@ -449,7 +449,7 @@ function migrate(d){
   d.settings=Object.assign({backupMode:'auto',theme:'system',granularity:5},d.settings||{});
   for(const c of d.categories){ if(c.icon==null) c.icon=''; if(c.archived==null) c.archived=false;
     if(c.group===undefined||(c.group!=null&&!d.groups.some(g=>g.id===c.group))) c.group=null;
-    c.subs=Array.isArray(c.subs)?c.subs.filter(x=>x&&x.id&&x.name):[]; if(!c.subs.some(x=>x.id===c.defSub)) c.defSub=c.subs[0]?c.subs[0].id:null; }
+    c.subs=Array.isArray(c.subs)?c.subs.filter(x=>x&&x.id&&x.name):[]; for(const x of c.subs) x.archived=!!x.archived; if(!c.subs.some(x=>x.id===c.defSub&&!x.archived)){const a=c.subs.find(x=>!x.archived);c.defSub=a?a.id:null;} }
   d.meta=Object.assign({created:Date.now(),updated:0,lastBackup:0,lastBackupUpdated:0},d.meta||{});
   if(d.schema<2){ // v2: autoBackup (sí/no) pasa a backupMode (auto/ask/off)
     if('autoBackup' in d.settings){ d.settings.backupMode=d.settings.autoBackup===false?'off':'auto'; delete d.settings.autoBackup; }
@@ -522,7 +522,8 @@ if(navigator.storage&&navigator.storage.persist) navigator.storage.persist().cat
 /* ============ Modelo ============ */
 const catById=id=>data.categories.find(c=>c.id===id)||{id,name:'(sin categoría)',color:'#9a9a9a',icon:''};
 /* Subcategorías: cada categoría puede tener una lista (c.subs) y una por defecto (c.defSub); el registro guarda e.sub. */
-const defSub=catId=>{const c=catById(catId);return c.subs&&c.subs.length?(c.subs.some(x=>x.id===c.defSub)?c.defSub:c.subs[0].id):null;};
+const activeSubs=catId=>(catById(catId).subs||[]).filter(x=>!x.archived);
+const defSub=catId=>{const c=catById(catId),l=activeSubs(catId);return l.length?(l.some(x=>x.id===c.defSub)?c.defSub:l[0].id):null;};
 const subName=e=>{const c=catById(e.cat),x=e.sub&&(c.subs||[]).find(y=>y.id===e.sub);return x?x.name:'';};
 const activeCats=()=>data.categories.filter(c=>!c.archived);
 /* Supercategorías: agrupan categorías para analizar con menos detalle. Los registros siguen
@@ -1065,8 +1066,8 @@ function viewHoy(){
   let total=0; tot.forEach(v=>total+=v);
   const banner=backupPending()?`<div class="banner"><span class="grow">Registros sin copia de seguridad.</span><button class="btn sm primary" data-act="backup">Guardar copia</button></div>`:'';
   const nowPanel=r?`<div class="card now-panel">
-      <div class="now-head">${iconOrDot(catById(r.cat),true)}<span class="now-cat">${esc(catById(r.cat).name)}</span>${(catById(r.cat).subs||[]).length?`<button class="subpill ${state.subOpen?'on':''}" data-act="sub-toggle" aria-expanded="${!!state.subOpen}">${esc(subName(r)||'Elegir')} ▾</button>`:''}<span class="now-elapsed num ${state.pendEnd!=null?'frozen':''}" id="elapsed">${fmtClock(elapsedOf(r))}</span></div>
-      ${state.subOpen&&(catById(r.cat).subs||[]).length?`<div class="catpick subrow">${catById(r.cat).subs.map(x=>`<button data-rsub="${x.id}" class="${x.id===r.sub?'on':''}">${esc(x.name)}</button>`).join('')}</div>`:''}
+      <div class="now-head">${iconOrDot(catById(r.cat),true)}<span class="now-cat">${esc(catById(r.cat).name)}</span>${(activeSubs(r.cat).length||r.sub)?`<button class="subpill ${state.subOpen?'on':''}" data-act="sub-toggle" aria-expanded="${!!state.subOpen}">${esc(subName(r)||'Elegir')} ▾</button>`:''}<span class="now-elapsed num ${state.pendEnd!=null?'frozen':''}" id="elapsed">${fmtClock(elapsedOf(r))}</span></div>
+      ${state.subOpen&&activeSubs(r.cat).length?`<div class="catpick subrow">${activeSubs(r.cat).map(x=>`<button data-rsub="${x.id}" class="${x.id===r.sub?'on':''}">${esc(x.name)}</button>`).join('')}</div>`:''}
       <div class="se-grid">
         <div class="se">
           <div class="label">Empezó a las</div>
@@ -1576,6 +1577,8 @@ function kindListHTML(kind,title,desc,addLabel){
 }
 function kindById(kind,id){return kind==='group'?groupById(id):kind==='mark'?markById(id):kind==='balance'?balById(id):kind==='rating'?ratingById(id):catById(id);}
 /* Copia al estado lo escrito en la ficha (nombre, icono, subcategorías) antes de redibujarla. */
+/* Registros de una subcategoría, contando las fusiones pendientes de guardar en la ficha. */
+function subCount(ce,sid){const ms=ce.merges||[];return data.entries.filter(e=>{if(e.cat!==ce.id||!e.sub)return false;const m=ms.find(m=>m.from===e.sub);return (m?m.to:e.sub)===sid;}).length;}
 function syncSubs(){const ce=state.catEdit;if(!ce)return;const n=$('#catName'),i=$('#catIcon');if(n)ce.name=n.value;if(i)ce.icon=i.value;
   document.querySelectorAll('[data-subname]').forEach(el=>{const x=(ce.subs||[]).find(y=>y.id===el.dataset.subname);if(x)x.name=el.value;});}
 function openKindEdit(kind,id){
@@ -1734,7 +1737,7 @@ function renderSheet(){
       <div class="handle"></div>
       <div class="sheet-head"><h2>${ed.isNew?'Nuevo registro':'Editar registro'}</h2><span class="sub num" style="color:var(--ink-2);font-size:13px">${fmtDayLong(dayStart(ed.start))}${ed.end!=null&&dayKey(ed.end)!==dayKey(ed.start)?' → '+fmtDayLong(dayStart(ed.end)):''}</span></div>
       <div class="field"><div class="label">Categoría</div><div class="catpick">${data.categories.filter(c=>!c.archived||c.id===ed.cat).map(c=>`<button data-pick="${c.id}" class="${c.id===ed.cat?'on':''}"><i class="dot" style="background:${c.color}"></i>${esc(c.name)}</button>`).join('')}</div></div>
-      ${(catById(ed.cat).subs||[]).length?`<div class="field"><div class="label">Subcategoría</div><div class="catpick">${catById(ed.cat).subs.map(x=>`<button data-esub="${x.id}" class="${x.id===ed.sub?'on':''}">${esc(x.name)}</button>`).join('')}</div></div>`:''}
+      ${(catById(ed.cat).subs||[]).length?`<div class="field"><div class="label">Subcategoría</div><div class="catpick">${catById(ed.cat).subs.filter(x=>!x.archived||x.id===ed.sub).map(x=>`<button data-esub="${x.id}" class="${x.id===ed.sub?'on':''}">${esc(x.name)}</button>`).join('')}</div></div>`:''}
       ${real&&p&&p.cat===ed.cat&&ed.start-endOf(p)<=STEP()*MIN?`<div class="row"><button class="btn sm ghost" data-act="edit-merge-prev">Unir con la anterior (${fmtTime(p.start)}–${fmtTime(endOf(p))})</button></div>`:''}
       <div class="startend">
         ${timeCol('start',ed.start,'Inicio',p&&Math.abs(ed.start-endOf(p))>MIN?`<button class="linkbtn" data-snap="start" data-ms="${endOf(p)}">= fin de la anterior<br>(${fmtTime(endOf(p))})</button>`:'')}
@@ -1766,9 +1769,10 @@ function renderSheet(){
         <p class="desc" style="margin:0;font-size:12px;color:var(--ink-3)">Una categoría solo puede estar en una supercategoría: si ya estaba en otra, se cambia a esta.</p></div>`:''}
       ${isCat?`<div class="field"><div class="label">Supercategoría</div><div class="catpick"><button data-cgroup="" class="${c.group?'':'on'}">Ninguna</button>${data.groups.map(g=>`<button data-cgroup="${g.id}" class="${g.id===c.group?'on':''}"><i class="dot" style="background:${g.color}"></i>${esc(g.name)}</button>`).join('')}<button data-act="new-group-from-cat" style="background:transparent;border:2px dashed var(--line);color:var(--ink-2)">+ Nueva</button></div></div>
         <div class="field"><div class="label">Subcategorías (opcional)</div>
-          ${(c.subs||[]).map(x=>`<div class="row" style="gap:6px;margin-bottom:6px"><button class="subdef ${x.id===c.defSub?'on':''}" data-subdef="${x.id}" aria-label="Por defecto" title="Por defecto">${x.id===c.defSub?'★':'☆'}</button><input class="text" data-subname="${x.id}" value="${esc(x.name)}" placeholder="Por ejemplo: Lectura" maxlength="30" autocomplete="off" style="flex:1"><button class="btn sm ghost" data-subdel="${x.id}" aria-label="Quitar">×</button></div>`).join('')}
+          ${(c.subs||[]).map(x=>{const n=subCount(c,x.id);return `<div class="row" style="gap:6px;margin-bottom:6px;${x.archived?'opacity:.55':''}">${x.archived?'<span class="subdef" title="Archivada">🗄</span>':`<button class="subdef ${x.id===c.defSub?'on':''}" data-subdef="${x.id}" aria-label="Por defecto" title="Por defecto">${x.id===c.defSub?'★':'☆'}</button>`}<input class="text" data-subname="${x.id}" value="${esc(x.name)}" placeholder="Por ejemplo: Lectura" maxlength="30" autocomplete="off" style="flex:1;min-width:0"><span class="num" style="font-size:12px;color:var(--ink-3)" title="Registros">${n}</span>${n?`<button class="btn sm ghost" data-subarch="${x.id}">${x.archived?'Restaurar':'Archivar'}</button>${c.subs.length>1?`<button class="btn sm ghost" data-submerge="${x.id}" title="Pasar sus registros a otra">Fusionar</button>`:''}`:`<button class="btn sm ghost" data-subdel="${x.id}" aria-label="Eliminar">×</button>`}</div>
+            ${c.mergeFrom===x.id?`<div class="field" style="margin:0 0 8px 42px"><div class="label">Pasar sus ${n} registros a…</div><div class="catpick">${c.subs.filter(y=>y.id!==x.id).map(y=>`<button data-subinto="${y.id}">${esc(y.name||'(sin nombre)')}</button>`).join('')}<button data-submerge="">Cancelar</button></div></div>`:''}`;}).join('')}
           <button class="btn sm ghost" data-act="sub-add">+ Añadir subcategoría</button>
-          <p class="desc" style="margin:6px 0 0;font-size:12px;color:var(--ink-3)">Al tocar la categoría en Hoy se empieza con la marcada con ★. Mientras está en marcha, se cambia tocando la pastilla junto al nombre.</p></div>`:''}
+          <p class="desc" style="margin:6px 0 0;font-size:12px;color:var(--ink-3)">Al tocar la categoría en Hoy se empieza con la marcada con ★. Mientras está en marcha, se cambia tocando la pastilla junto al nombre. Las que tienen registros no se borran: se archivan (dejan de ofrecerse pero sus registros la conservan) o se fusionan con otra.</p></div>`:''}
       <div class="field"><div class="row spread"><div class="label">Icono (opcional)</div><input class="text" id="catIcon" value="${esc(c.icon||'')}" placeholder="emoji" maxlength="4" style="width:80px;text-align:center" autocomplete="off"></div>
         <div class="iconscroll"><div class="iconpick"><button data-icon="" class="${!c.icon?'on':''}" aria-label="Sin icono">∅</button></div>
         ${ICON_GROUPS.map(([n,list])=>`<div class="label" style="margin:8px 0 4px">${n}</div><div class="iconpick">${list.map(i=>`<button data-icon="${i}" class="${i===c.icon?'on':''}">${i}</button>`).join('')}</div>`).join('')}</div></div>
@@ -1889,6 +1893,13 @@ document.addEventListener('click',ev=>{
   if(d.esub){state.editing.sub=d.esub;renderSheet();return;}
   if(d.rsub){const r=running();if(r){r.sub=d.rsub;state.subOpen=false;save();render();}return;}
   if(d.subdef){syncSubs();state.catEdit.defSub=d.subdef;renderSheet();return;}
+  if(d.subarch){syncSubs();const ce=state.catEdit,x=ce.subs.find(y=>y.id===d.subarch);x.archived=!x.archived;
+    if(x.archived&&ce.defSub===x.id){const a=ce.subs.find(y=>!y.archived);ce.defSub=a?a.id:null;} if(!x.archived&&!ce.defSub) ce.defSub=x.id; renderSheet();return;}
+  if(d.submerge!=null){syncSubs();state.catEdit.mergeFrom=d.submerge||null;renderSheet();return;}
+  if(d.subinto){syncSubs();const ce=state.catEdit,from=ce.subs.find(y=>y.id===ce.mergeFrom),to=ce.subs.find(y=>y.id===d.subinto),n=subCount(ce,from.id);
+    if(!confirm(`¿Pasar ${n} registro${n===1?'':'s'} de «${from.name}» a «${to.name}»? «${from.name}» desaparecerá. Se aplica al guardar.`))return;
+    ce.merges=(ce.merges||[]).map(m=>m.to===from.id?{from:m.from,to:to.id}:m).concat({from:from.id,to:to.id}); ce.subs=ce.subs.filter(y=>y!==from); ce.mergeFrom=null;
+    if(ce.defSub===from.id) ce.defSub=to.archived?((ce.subs.find(y=>!y.archived)||{}).id||null):to.id; renderSheet();return;}
   if(d.subdel){syncSubs();const ce=state.catEdit;ce.subs=ce.subs.filter(x=>x.id!==d.subdel);if(ce.defSub===d.subdel)ce.defSub=ce.subs[0]?ce.subs[0].id:null;renderSheet();return;}
   if(d.deltarget){state.catDel.target=d.deltarget;renderSheet();return;}
   if(d.tadj){const f=t.closest('[data-field]').dataset.field;state.editing[f]+=(+d.tadj)*MIN;renderSheet();return;}
@@ -2024,7 +2035,8 @@ document.addEventListener('click',ev=>{
         if(ce.id){const m=markById(ce.id);m.name=name;m.color=ce.color;m.icon=icon;}
         else data.marks.push({id:uid(),name,color:ce.color,icon,archived:false});
       }
-      else { syncSubs(); const subs=ce.subs.map(x=>({id:x.id,name:x.name.trim()})).filter(x=>x.name), def=subs.some(x=>x.id===ce.defSub)?ce.defSub:(subs[0]?subs[0].id:null);
+      else { syncSubs(); const subs=ce.subs.map(x=>({id:x.id,name:x.name.trim()||(x.archived||subCount(ce,x.id)?'(sin nombre)':''),archived:!!x.archived})).filter(x=>x.name), act=subs.filter(x=>!x.archived), def=act.some(x=>x.id===ce.defSub)?ce.defSub:(act[0]?act[0].id:null);
+        for(const m of ce.merges||[]) for(const e of data.entries) if(e.cat===ce.id&&e.sub===m.from) e.sub=m.to;
         if(ce.id){const c=catById(ce.id);c.name=name;c.color=ce.color;c.icon=icon;c.group=ce.group||null;c.subs=subs;c.defSub=def;
           for(const e of data.entries) if(e.cat===c.id&&e.sub&&!subs.some(x=>x.id===e.sub)) e.sub=null;}
         else data.categories.push({id:uid(),name,color:ce.color,icon,group:ce.group||null,subs,defSub:def}); }
