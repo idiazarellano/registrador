@@ -174,9 +174,12 @@ main{flex:1;padding:14px 16px calc(80px + env(safe-area-inset-bottom));display:f
 .now-panel{display:flex;flex-direction:column;gap:12px}
 .now-head{display:flex;align-items:center;gap:12px}
 .dot{display:inline-block;width:14px;height:14px;border-radius:50%;flex:none}
-.subpill{flex:none;padding:5px 10px;border-radius:999px;background:var(--surface-2);font-weight:700;font-size:13px;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.subpill.on{outline:2px solid var(--ink)}
-.subrow{margin-top:10px}
+.now-title{flex:1;min-width:0;display:flex;flex-direction:column}
+.now-title .now-cat{flex:none}
+.now-sub{align-self:flex-start;max-width:100%;font-size:17px;font-weight:700;line-height:1.3;padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.subrow{margin-top:12px}
+.subrow button{background:transparent;border:2px solid var(--sc)}
+.subrow button.on{background:var(--sc);border-color:var(--sc);color:#fff}
 .now-cat{font-size:19px;font-weight:800;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .now-elapsed{font-size:30px;font-weight:600;letter-spacing:-.02em;line-height:1}
 .now-elapsed.frozen{color:var(--ink-3)}
@@ -524,6 +527,12 @@ const catById=id=>data.categories.find(c=>c.id===id)||{id,name:'(sin categoría)
 /* Subcategorías: cada categoría puede tener una lista (c.subs) y una por defecto (c.defSub); el registro guarda e.sub. */
 const activeSubs=catId=>(catById(catId).subs||[]).filter(x=>!x.archived);
 const defSub=catId=>{const c=catById(catId),l=activeSubs(catId);return l.length?(l.some(x=>x.id===c.defSub)?c.defSub:l[0].id):null;};
+/* Texto de subcategoría con el color de su categoría, oscurecido para que se lea sobre el fondo. */
+const subInk=col=>`color-mix(in srgb, ${col} 72%, var(--ink))`;
+/* Franja de un registro: lisa sin subcategoría; con ella, un tono más claro por cada posición en la lista. */
+function stripeBg(e){const c=catById(e.cat),i=e.sub?(c.subs||[]).findIndex(x=>x.id===e.sub):-1;
+  if(i<0) return c.color; const k=Math.min(i,3)*18;
+  return `repeating-linear-gradient(180deg, ${c.color} 0 6px, color-mix(in srgb, ${c.color} ${55-k}%, transparent) 6px 9px)`;}
 const subName=e=>{const c=catById(e.cat),x=e.sub&&(c.subs||[]).find(y=>y.id===e.sub);return x?x.name:'';};
 const activeCats=()=>data.categories.filter(c=>!c.archived);
 /* Supercategorías: agrupan categorías para analizar con menos detalle. Los registros siguen
@@ -784,9 +793,9 @@ function entriesListHTML(ds,withGaps){
   let html='';
   list.forEach((e,i)=>{
     const c=catById(e.cat);
-    html+=`<button class="entry" data-edit="${e.id}"><span class="stripe" style="background:${c.color}"></span>
+    html+=`<button class="entry" data-edit="${e.id}"><span class="stripe" style="background:${stripeBg(e)}"></span>
       <span class="times num">${fmtTime(e.start)}–${e.end==null?'…':fmtTime(e.end)}</span>
-      <span class="cat">${c.icon?c.icon+' ':''}${esc(c.name)}${subName(e)?`<span style="font-weight:500;color:var(--ink-2)"> · ${esc(subName(e))}</span>`:''}</span><span class="dur num">${fmtDur(endOf(e)-e.start)}</span></button>`;
+      <span class="cat">${c.icon?c.icon+' ':''}${esc(c.name)}${subName(e)?`<span style="font-weight:600;color:${subInk(c.color)}"> · ${esc(subName(e))}</span>`:''}</span><span class="dur num">${fmtDur(endOf(e)-e.start)}</span></button>`;
     const older=list[i+1];
     if(withGaps&&older&&e.start-endOf(older)>=5*MIN){
       html+=`<button class="entry gap" data-gap-start="${endOf(older)}" data-gap-end="${e.start}"><span></span><span class="times num">${fmtTime(endOf(older))}–${fmtTime(e.start)}</span><span class="cat">sin registrar · toca para rellenar</span><span class="dur num">${fmtDur(e.start-endOf(older))}</span></button>`;
@@ -1066,8 +1075,9 @@ function viewHoy(){
   let total=0; tot.forEach(v=>total+=v);
   const banner=backupPending()?`<div class="banner"><span class="grow">Registros sin copia de seguridad.</span><button class="btn sm primary" data-act="backup">Guardar copia</button></div>`:'';
   const nowPanel=r?`<div class="card now-panel">
-      <div class="now-head">${iconOrDot(catById(r.cat),true)}<span class="now-cat">${esc(catById(r.cat).name)}</span>${(activeSubs(r.cat).length||r.sub)?`<button class="subpill ${state.subOpen?'on':''}" data-act="sub-toggle" aria-expanded="${!!state.subOpen}">${esc(subName(r)||'Elegir')} ▾</button>`:''}<span class="now-elapsed num ${state.pendEnd!=null?'frozen':''}" id="elapsed">${fmtClock(elapsedOf(r))}</span></div>
-      ${state.subOpen&&activeSubs(r.cat).length?`<div class="catpick subrow">${activeSubs(r.cat).map(x=>`<button data-rsub="${x.id}" class="${x.id===r.sub?'on':''}">${esc(x.name)}</button>`).join('')}</div>`:''}
+      <div class="now-head">${iconOrDot(catById(r.cat),true)}<span class="now-title"><span class="now-cat">${esc(catById(r.cat).name)}</span>${(()=>{const n=activeSubs(r.cat).length,col=subInk(catById(r.cat).color);if(!n&&!r.sub)return '';
+          return n>4?`<button class="now-sub" style="color:${col}" data-act="sub-toggle" aria-expanded="${!!state.subOpen}">${esc(subName(r)||'Elegir subcategoría')} ▾</button>`:subName(r)?`<span class="now-sub" style="color:${col}">${esc(subName(r))}</span>`:'';})()}</span><span class="now-elapsed num ${state.pendEnd!=null?'frozen':''}" id="elapsed">${fmtClock(elapsedOf(r))}</span></div>
+      ${(state.subOpen||activeSubs(r.cat).length<=4)&&activeSubs(r.cat).length?`<div class="catpick subrow" style="--sc:${catById(r.cat).color}">${activeSubs(r.cat).map(x=>`<button data-rsub="${x.id}" class="${x.id===r.sub?'on':''}">${esc(x.name)}</button>`).join('')}</div>`:''}
       <div class="se-grid">
         <div class="se">
           <div class="label">Empezó a las</div>
